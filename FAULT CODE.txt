@@ -1,0 +1,290 @@
+
+#include <Wire.h>
+
+#include <LiquidCrystal_I2C.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include <LiquidCrystal_I2C.h>
+
+#define VOLTAGE_SENSOR 34
+#define CURRENT_SENSOR 35
+
+#define TEMP_PIN 32
+LiquidCrystal_I2C lcd(0x27, 16, 2);  // I2C address (0x27 or 0x3F)
+
+#define BUZZER 25
+#define GREEN_LED 4
+#define RED_LED 2
+#include <HardwareSerial.h>
+
+HardwareSerial gsm(1);  // Use UART1
+String sensor1_status;
+String sensor2_status;
+String sensor3_status;
+String sensor4_status;
+String sensor5_status;
+String sensor6_status;
+String sensor7_status;
+String sensor8_status;
+String sms_status, lattitude_1, longitude_1;
+
+
+void sendSMS(String message);
+
+void setup() {
+  Serial.begin(9600);
+  gsm.begin(9600, SERIAL_8N1, 16, 17);
+
+  pinMode(BUZZER, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+  pinMode(RED_LED, OUTPUT);
+  pinMode(CURRENT_SENSOR, INPUT);
+  pinMode(VOLTAGE_SENSOR, INPUT);
+  pinMode(TEMP_PIN, INPUT);
+
+
+
+  digitalWrite(BUZZER, LOW);
+  digitalWrite(GREEN_LED, LOW);
+  digitalWrite(RED_LED, LOW);
+
+  lcd.init();
+  lcd.backlight();
+  WiFi.begin("iotbegin109", "iotbegin109");  //WiFi connection
+  while (WiFi.status() != WL_CONNECTED) {
+    lcd.setCursor(0, 0);
+    lcd.print("Connecting to");
+    lcd.setCursor(0, 1);
+    lcd.print(" iotbegin109");
+    Serial.println("Waiting for Wi-Fi connection");
+  }
+  Serial.println("Wi-Fi connected");
+  lcd.setCursor(0, 1);
+  lcd.print("Wi-Fi connected");
+  lcd.clear();
+
+  lcd.clear();
+
+  Serial.println("Electric Wire Protection System Started");
+}
+
+void loop() {
+
+  // Read Voltage
+  float voltageValue = analogRead(VOLTAGE_SENSOR);
+  float voltage = (voltageValue / 208.75);  // Adjust scaling
+
+  // Read Current (ACS712)
+  float currentValue = voltage / 10.00;
+
+
+
+
+  float temperature = analogRead(TEMP_PIN) / 90.00;
+
+  Serial.println("------ Sensor Readings ------");
+  Serial.print("Voltage: ");
+  Serial.println(voltage);
+  Serial.print("Current: ");
+  Serial.println(currentValue);
+
+  Serial.print("Temperature: ");
+  Serial.println(temperature);
+
+  lcd.setCursor(0, 0);
+  lcd.print("T:");
+  lcd.print(temperature);
+  lcd.print("    ");
+  lcd.setCursor(0, 1);
+  lcd.print("V:");
+  lcd.print(voltage);
+  lcd.print("  ");
+  lcd.print("I:");
+  lcd.print(currentValue);
+  lcd.print("    ");
+
+  if ((temperature > 35) || (voltage < 10)) {
+    digitalWrite(BUZZER, HIGH);
+    digitalWrite(GREEN_LED, LOW);
+    digitalWrite(RED_LED, HIGH);
+    delay(2000);
+        digitalWrite(BUZZER, LOW);
+
+  } else {
+    digitalWrite(BUZZER, LOW);
+    digitalWrite(GREEN_LED, HIGH);
+    digitalWrite(RED_LED, LOW);
+  }
+  if ((temperature > 35)) {
+    sensor1_status = "T: " + String(temperature) + " TEMPERATURE ABNORMAL ";
+    LOC();
+    msg1();
+  } else {
+    sensor1_status = "T: " + String(temperature) + " TEMPERATURE NORMAL ";
+  }
+  if ((voltage < 10)) {
+    sensor2_status = "V: " + String(voltage) + "  I: " + String(currentValue) + " POWER FAILURE ";
+    LOC();
+    msg2();
+
+  } else {
+    sensor2_status = "V: " + String(voltage) + "  I: " + String(currentValue);
+  }
+
+  iot();
+  delay(1000);
+}
+
+void LOC() {
+
+
+
+
+  HTTPClient http;
+  http.setTimeout(5000);
+  http.begin("http://iotbegineer.com/api/locations");
+  http.addHeader("username", "iotbegin109");
+
+  int httpCode = http.GET();
+  if (httpCode <= 0) {
+    http.end();
+    return;
+  }
+
+  String payload = http.getString();
+  http.end();
+
+  StaticJsonDocument<300> doc;
+  deserializeJson(doc, payload);
+
+  String lat = doc["data"][0]["latitude"];
+  String lon = doc["data"][0]["longitude"];
+
+  if (lat == "null" || lon == "null") {
+    lattitude_1 = "13.044";
+    longitude_1 = "80.212";
+  } else {
+    lattitude_1 = lat;
+    longitude_1 = lon;
+  }
+
+  sensor3_status = "https://www.google.com/maps?q=" + lattitude_1 + "," + longitude_1;
+
+
+
+  //delay(500);
+}
+void iot() {
+  DynamicJsonDocument jsonBuffer(JSON_OBJECT_SIZE(3) + 300);
+  JsonObject root = jsonBuffer.to<JsonObject>();
+  root["sensor1"] = sensor1_status;
+  root["sensor2"] = sensor2_status;
+  root["sensor3"] = sensor3_status;
+  root["sensor4"] = sensor4_status;
+  root["sensor5"] = sensor5_status;
+  root["sensor6"] = sensor6_status;
+  root["sensor7"] = sensor7_status;
+  root["sensor8"] = sensor8_status;
+  root["sms"] = sms_status;
+  String json;
+  serializeJson(jsonBuffer, json);
+  if (sensor1_status != "null") {
+    HTTPClient http;
+    http.begin("http://iotbegineer.com/api/sensors");
+    http.addHeader("username", "iotbegin109");
+    http.addHeader("Content-Type", "application/json");
+    int httpCode = http.POST(json);
+    String payload = http.getString();
+    http.end();
+  }
+  sensor3_status = "      ";
+}
+
+
+void msg1() {
+
+
+  Serial.println("Initializing GSM...");
+
+  gsm.println("AT");
+  delay(1000);
+
+  gsm.println("AT+CMGF=1");  // Set SMS text mode
+  delay(1000);
+
+  gsm.println("AT+CMGS=\"+918072402992\"");  // Replace with phone number
+  delay(1000);
+
+  gsm.print(sensor1_status);
+  delay(500);
+
+  gsm.write(26);  // CTRL+Z to send SMS
+  delay(5000);
+
+  //Serial.println("SMS Sent");
+
+
+  //Serial.println("Initializing GSM...");
+
+  gsm.println("AT");
+  delay(1000);
+
+  gsm.println("AT+CMGF=1");  // Set SMS text mode
+  delay(1000);
+
+  gsm.println("AT+CMGS=\"+918072402992\"");  // Replace with phone number
+  delay(1000);
+
+  gsm.print(sensor3_status);
+  delay(500);
+
+  gsm.write(26);  // CTRL+Z to send SMS
+  delay(5000);
+
+  //Serial.println("SMS Sent");
+}
+
+
+void msg2() {
+
+
+  Serial.println("Initializing GSM...");
+
+  gsm.println("AT");
+  delay(1000);
+
+  gsm.println("AT+CMGF=1");  // Set SMS text mode
+  delay(1000);
+
+  gsm.println("AT+CMGS=\"+918072402992\"");  // Replace with phone number
+  delay(1000);
+
+  gsm.print(sensor2_status);
+  delay(500);
+
+  gsm.write(26);  // CTRL+Z to send SMS
+  delay(5000);
+
+  //Serial.println("SMS Sent");
+
+
+  //Serial.println("Initializing GSM...");
+
+  gsm.println("AT");
+  delay(1000);
+
+  gsm.println("AT+CMGF=1");  // Set SMS text mode
+  delay(1000);
+
+  gsm.println("AT+CMGS=\"+918072402992\"");  // Replace with phone number
+  delay(1000);
+
+  gsm.print(sensor3_status);
+  delay(500);
+
+  gsm.write(26);  // CTRL+Z to send SMS
+  delay(5000);
+
+  //Serial.println("SMS Sent");
+}
